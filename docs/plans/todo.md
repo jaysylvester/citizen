@@ -125,6 +125,20 @@ todo (2.0):
   - Managed Nginx HTTP/1.1/TLS HTTP/2 matrix passed; native Chrome EventSource
      and fetch contract passed directly and through Nginx
 
+18. Log rotation leaks file watchers: rotated files keep the `.log` suffix in
+    the same directory, so the `logs/**.log` watcher in the application hook
+    adds a permanent `fs.watch` handle on every rotation until restart
+  - Confirmed on a production 1.0.0 app on 2026-11-03: 698 inotify watches
+     against 697 log files (6.7 GB) with 26 real file descriptors; the same
+     code is in 2.0
+  - Rename rotated files to a name the glob cannot match, such as
+     `error.log.<mtimeMs>`, or archive them to a subdirectory with watcher
+     depth 0; active log names must remain matched
+  - Compressing or removing rotated files releases their watchers immediately,
+     so existing deployments recover without a restart
+  - Add regression coverage that a rotated file is not watched; Consider #3
+     (native watcher) must also avoid per-file watches
+
 Consider (weigh pros/cons):
 
 These entries track deferred proposals and open decisions. Scope and landing
