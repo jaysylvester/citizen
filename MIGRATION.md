@@ -412,6 +412,18 @@ and chunked uploads, and reject overflow with 413 before closing the connection.
 Existing controller/action `forms.maxPayloadSize` overrides can increase a gateway
 limit without loosening other endpoints.
 
+Multipart field names, text values and uploaded filenames now use UTF-8. In
+1.0, citizen exposed these as binary strings. If your controller used
+`Buffer.from(value, 'latin1').toString('utf8')` to repair multipart text, remove
+that conversion and use the value in `params.form` directly. Clients that send
+multipart text as Latin-1 must send UTF-8. Keep using
+`Buffer.from(file.binary, 'latin1')` for uploaded file contents.
+
+File fields in `params.form` now contain arrays in submission order. Replace
+`params.form.upload[filename]` with `params.form.upload?.[0]` for a single-file
+input, or iterate over `params.form.upload ?? []` for a multi-file input.
+Each entry carries its own filename, so two files named alike can both be read.
+
 `errors: 'exit'` exits only for application errors (500–599); 4xx remains nonfatal
 and does not invoke the application error hook. JSON errors now include a body
 without a layout, retaining their message/stack diagnostics. Unresolved and

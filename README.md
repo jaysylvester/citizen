@@ -2295,8 +2295,11 @@ If you have [request caching](#caching-requests-and-controller-actions) enabled,
 JSON request bodies are decoded as UTF-8, including `application/json` with a
 UTF-8 charset parameter. `request.payload` contains the decoded JSON text;
 `params.payload` contains its parsed value. Malformed JSON or UTF-8 returns 400,
-and an unsupported JSON charset returns 415. URL-encoded and multipart parsing
-retain their existing representations, including binary file bytes.
+and an unsupported JSON charset returns 415.
+
+For multipart forms, citizen decodes field names, text values and filenames as
+UTF-8. Uploaded file contents and the raw multipart `request.payload` remain
+byte-preserving strings.
 
 `forms.maxPayloadSize` is a positive safe integer measured in bytes. Bodies
 exactly at the limit and chunked uploads are accepted; overflow returns 413 and
@@ -2314,7 +2317,7 @@ Rejected bodies do not run the controller or request-end hook. Proxy upload
 limits and buffering are independent; see [Streaming behind Nginx](#streaming-behind-nginx).
 
 
-citizen includes basic request payload parsing. When a user submits a form, the parsed form data is available in your controller via `params.form`. If you want to use a third-party package to parse the form data yourself, you can disable form parsing in the config and access the raw payload via `request.payload`.
+citizen includes basic request payload parsing. When a user submits a form, the parsed form data is available in your controller via `params.form`. To receive the unread Node.js request stream, set `forms.enabled` to `false` on the controller action and read from its `request` argument. The action owns byte limits, backpressure and cleanup in this mode. citizen sets `request.payload` only when its form parser runs.
 
 ```js
 // login controller
@@ -2359,15 +2362,19 @@ If it's a multipart form containing a file, the form object passed to your contr
 {
   field1: 'bar',
   field2: 'buzz',
-  fileField1: {
-    filename    : 'file.png',
-    contentType : 'image/png',
-    binary      : <binary data>
-  }
+  fileField1: [
+    {
+      filename: 'file.png',
+      contentType: 'image/png',
+      binary: '...'
+    }
+  ]
 }
 ```
 
-File contents are presented in binary format, so you'll need to use `Buffer.from(fileField1.binary, 'binary')` to create the actual file for storage.
+Each file field is an array in submission order, even for a single upload.
+Files with the same name have separate entries. A picker with no selection is omitted. A selected zero-byte file retains its filename and has an empty binary string.
+Use `Buffer.from(params.form.fileField1[0].binary, 'latin1')` to recover the original file bytes.
 
 You can set global form behavior through `citizen.forms` in `citizen.config.js` or override it at the controller action level.
 

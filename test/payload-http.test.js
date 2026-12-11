@@ -4,8 +4,9 @@ import { fixture, request } from './support/http-fixture.js'
 
 const files = {
   'app/controllers/routes/body.js': `
-    export const config = { controller: { contentTypes: ['application/json'], forms: { maxPayloadSize: 16 } }, large: { forms: { maxPayloadSize: 256 } }, invalid: { forms: { maxPayloadSize: 1.5 } }, stream: { streaming: { enabled: true }, contentTypes: ['text/event-stream'] } }
+    export const config = { controller: { contentTypes: ['application/json'], forms: { maxPayloadSize: 16 } }, large: { forms: { maxPayloadSize: 256 } }, upload: { forms: { maxPayloadSize: 4096 } }, invalid: { forms: { maxPayloadSize: 1.5 } }, stream: { streaming: { enabled: true }, contentTypes: ['text/event-stream'] } }
     export const handler = (params, request) => { process.send({ type: 'action' }); return { local: { payload: params.payload, form: params.form, raw: request.payload } } }
+    export const upload = handler
     export const large = handler
     export const invalid = handler
     export const stream = () => { throw new Error('rejected body reached action') }
@@ -66,7 +67,7 @@ test('URL-encoded forms and multipart file bytes retain their existing represent
   let multipart = Buffer.concat([Buffer.from('--test\r\nContent-Disposition: form-data; name="upload"; filename="bytes.bin"\r\nContent-Type: application/octet-stream\r\n\r\n'), Buffer.from([0, 128, 255]), Buffer.from('\r\n--test--\r\n')])
   let result = await request(app.port, '/body/action/large', { method: 'POST', body: multipart, headers: { 'content-type': 'multipart/form-data; boundary=test' } })
   assert.equal(result.status, 200, result.body)
-  assert.deepEqual(Buffer.from(JSON.parse(result.body).body.form.upload['bytes.bin'].binary, 'latin1'), Buffer.from([0, 128, 255]))
+  assert.deepEqual(Buffer.from(JSON.parse(result.body).body.form.upload[0].binary, 'latin1'), Buffer.from([0, 128, 255]))
 })
 
 test('overflow responds before the uploader finishes and leaves the server healthy', async t => {
@@ -81,4 +82,59 @@ test('overflow responds before the uploader finishes and leaves the server healt
   assert.equal(await result, 413)
   call.destroy()
   assert.equal((await request(app.port, '/body')).status, 200)
+})
+
+test('browser multipart preserves UTF-8 fields, filenames and file bytes', async t => {
+  let app = await fixture(t, files), body = new FormData(), title = 'Café 雪 “notes”',
+      bytes = Buffer.from([0, 13, 10, 128, 255]), filename = 'résumé 雪.txt'
+  body.set('previousTitle', title)
+  body.set('説明', title)
+  body.append('files', new Blob([bytes]), filename)
+  body.append('files', new Blob(['second']), filename)
+  let result = await fetch('http://127.0.0.1:' + app.port + '/body/action/upload', { method: 'POST', body })
+  assert.equal(result.status, 200)
+  let { form, raw } = (await result.json()).body
+  assert.ok(Buffer.from(raw, 'latin1').includes(Buffer.from(title)))
+  assert.ok(Buffer.from(raw, 'latin1').includes(bytes))
+  assert.equal(form.previousTitle, title)
+  assert.equal(form['説明'], title)
+  assert.deepEqual(Buffer.from(form.files[0].binary, 'latin1'), bytes)
+  assert.equal(form.files[0].filename, filename)
+  assert.deepEqual(form.files.map(file => file.filename), [filename, filename])
+  assert.equal(form.files[1].binary, 'second')
+})
+
+test('multipart treats punctuation in filenames as literal header values', async t => {
+  let app = await fixture(t, files), body = new FormData(),
+      filenames = ['R&D plan.pdf', 'Q&A.docx', 'C++ notes.txt', 'résumé; final %20.txt']
+
+  for ( let filename of filenames ) {
+    body.append('files', new Blob(['x']), filename)
+  }
+
+  let result = await fetch('http://127.0.0.1:' + app.port + '/body/action/upload', { method: 'POST', body })
+  assert.equal(result.status, 200)
+  assert.deepEqual((await result.json()).body.form.files.map(file => file.filename), filenames)
+})
+
+test('multipart distinguishes a named empty file from an unselected input and preserves repeated fields', async t => {
+  let app = await fixture(t, files), body = new FormData()
+  body.append('emptyText', '')
+  body.append('unselected', new Blob([]), '')
+  body.append('emptyFile', new Blob([]), 'empty.txt')
+  body.append('tag', 'first')
+  body.append('tag', 'last')
+  let result = await fetch('http://127.0.0.1:' + app.port + '/body/action/upload', { method: 'POST', body })
+  assert.equal(result.status, 200)
+  assert.deepEqual((await result.json()).body.form, { emptyFile: [{ filename: 'empty.txt', contentType: 'application/octet-stream', binary: '' }], tag: 'last' })
+})
+
+test('multipart keeps complete parts when the final boundary is missing', async t => {
+  let app = await fixture(t, files), headers = { 'content-type': 'multipart/form-data; boundary=parts' },
+      field = name => '--parts\r\nContent-Disposition: form-data; name="' + name + '"\r\n\r\nvalue\r\n'
+  for ( let [body, expected] of [['no boundary', {}], [field('first') + field('unfinished'), { first: 'value' }]] ) {
+    let result = await request(app.port, '/body/action/upload', { method: 'POST', headers, body })
+    assert.equal(result.status, 200)
+    assert.deepEqual(JSON.parse(result.body).body.form, expected)
+  }
 })

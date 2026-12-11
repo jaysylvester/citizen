@@ -38,6 +38,9 @@ Controllers can return raw streams or server-sent events (SSE), with built-in ba
 * JSON/JSONP errors render without a layout, preserving messages and stacks
 * Errors after headers are sent no longer attempt a second response
 * Fixed UTF-8 JSON parsing and byte-based payload limits, including chunked uploads
+* Decode multipart text fields, field names and filenames as UTF-8 while preserving uploaded file bytes
+* Return multipart file fields as arrays in submission order, including files with the same name
+* Preserve literal filename punctuation and selected zero-byte files in multipart forms
 * `citizen.logs.destination: 'stdio'` sends enabled access/debug records to stdout and client/server errors to stderr, without adding ANSI colors or duplicating development/console output; file logging remains the default and explicit filenames still select file writes
 * Startup attempts to prepare the logs directory regardless of destination or enabled categories; failures now exit with code 1 for the file destination, including paths that are regular files, while stdio warns and continues without rotation
 * After successful directory preparation, rotation remains controlled by `citizen.logs.maxFileSize`; file-write failures are reported to stderr without terminating the application
