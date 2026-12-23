@@ -18,6 +18,7 @@ Controllers can return raw streams or server-sent events (SSE), with built-in ba
 
 ## Breaking changes
 
+* Includes now receive a copy of custom context properties from hooks and ancestor controllers. The caller's `local` and other built-in directives are excluded, even for first-level includes. Pass inputs through route parameters or return custom properties alongside `local`.
 * `Accept: */*` now selects the first configured type (HTML by default); unmatched types return 406 unless overridden
 * Buffered output for a type without a renderer now returns 500
 * Unsupported controller return values now produce 500
@@ -34,6 +35,7 @@ Controllers can return raw streams or server-sent events (SSE), with built-in ba
 
 ## Enhancements and fixes
 
+* Includes can return their own `include` directives. Nested views render before their parents, and JSON and JSONP retain each level's local data on cache misses and hits. citizen detects circular includes and limits nesting to 10 levels by default with `citizen.includes.maxDepth`.
 * `errors: 'exit'` now applies only to 5xx errors
 * JSON/JSONP errors render without a layout, preserving messages and stacks
 * Errors after headers are sent no longer attempt a second response

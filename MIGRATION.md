@@ -19,6 +19,7 @@ view composition and trusted markup as described in step 7 below.
 | citizen settings passed to `app.start()` | `citizen` in `citizen.config.js` |
 | Application settings passed to `app.start()` | Still supported as optional application overrides |
 | Raw `${…}` output in HTML template literal views | Escaped `${…}` data; `${{…}}` for trusted markup |
+| Includes reading the caller's `context.local` or other built-in directives | Pass inputs through route parameters or custom context properties |
 | Ignored query strings | Decoded `params.query`, separate from path-only `params.url`, with first-value selection matching `URLSearchParams.get()` |
 | Query-bearing request-cache keys | Origin plus pathname; queries do not vary cache keys or eligibility |
 | Executable `ctzn_inspect` expressions | Restricted property selectors |
@@ -275,10 +276,11 @@ Audit every expression that produces markup:
 
 - Use `${{local.trustedHtml}}` for HTML already trusted or sanitized by your
   application. Raw output does not sanitize HTML.
-- Keep direct top-level includes such as `${include._head}` as they are.
-  Include values remain strings. Conditional includes, nested include
-  references, concatenated includes, and controller-chain output need explicit
-  raw syntax, for example `${{route.chain.article.output}}`.
+- Keep direct top-level references such as `${include._head}` as they are,
+  including in the views of [nested includes](README.md#nested-includes).
+  Include values remain strings. References inside conditionals, nested
+  template literals, or concatenations and controller-chain output need
+  explicit raw syntax, for example `${{route.chain.article.output}}`.
 - Change layout loops to
   `${{Object.keys(route.chain).map(name => route.chain[name].output).join('')}}`.
 - Convert markup concatenation into a nested template whose data is escaped:
@@ -308,6 +310,22 @@ View code remains trusted JavaScript; `eval()` and `with` are outside the
 escaping protection contract. Plain-text responses normalize raw markers but
 do not escape values. JSON/JSONP and third-party engines are unchanged.
 
+Check include controllers for reads of `context.local` and other built-in
+directives. Even first-level includes now receive only custom context
+properties. For example, a document controller can pass the full document
+to its includes while publishing only its title in `local`.
+
+```js
+return {
+  document,
+  local: { title: document.title },
+  include: { recipients: '/_recipients' }
+}
+```
+
+Read `context.document` in the recipients controller. Return custom properties
+to pass them to [nested includes](README.md#nested-includes).
+
 Test representative normal and error views, includes, layouts, and cached
 responses before deploying. Syntax failures name the view path and never fall
 back to an older compiled function or raw source.
@@ -325,8 +343,9 @@ applications that parsed query strings manually.
 Queries do not select framework routing fields. `action`, `direct`, controller
 names, `callback`, and `ctzn_*` in a query are ordinary data. Routing, JSONP
 callbacks, and per-request debug controls continue to read citizen path params.
-String include/next targets inherit the original query scope independently;
-the target's own query values override inherited query values only.
+String `next` and first-level include targets inherit the original query scope
+independently. Nested includes inherit their immediate parent's query scope.
+Each target's own query values override inherited query values only.
 
 Action-cache keys use the action's own pathname. Request-cache keys now use the
 origin plus pathname, without a query. All query variants, including a bare

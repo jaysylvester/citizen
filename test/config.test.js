@@ -122,10 +122,18 @@ test('defaults use the conventional project layout', () => {
 
   assert.equal(defaults.citizen.mode, 'production')
   assert.equal(defaults.citizen.http.port, 80)
+  assert.equal(defaults.citizen.includes.maxDepth, 10)
   assert.equal(defaults.citizen.logs.destination, 'file')
   assert.equal(defaults.citizen.development.watcher.interval, 100)
   assert.equal(defaults.citizen.directories.app, path.join(root, 'app'))
   assert.equal(defaults.citizen.directories.web, path.join(root, 'web'))
+})
+
+
+test('include depth must be a positive safe integer', () => {
+  for ( let maxDepth of [0, -1, 1.5, '2', null, Infinity] ) {
+    assert.throws(() => resolve({ citizen: { includes: { maxDepth } } }), /citizen.includes.maxDepth/)
+  }
 })
 
 

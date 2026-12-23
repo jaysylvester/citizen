@@ -64,6 +64,9 @@ function getDefaults(options = {}) {
       controller: '',
       view: ''
     },
+    includes: {
+      maxDepth: 10
+    },
     streaming: {
       enabled: false,
       sse: {
@@ -227,6 +230,9 @@ function resolve(projectConfig = {}, options = {}) {
   }
   if ( config.citizen.logs.destination !== 'file' && config.citizen.logs.destination !== 'stdio' ) {
     throw new TypeError('citizen.logs.destination must be "file" or "stdio".')
+  }
+  if ( !Number.isSafeInteger(config.citizen.includes?.maxDepth) || config.citizen.includes.maxDepth < 1 ) {
+    throw new TypeError('citizen.includes.maxDepth must be a positive safe integer.')
   }
   config.citizen.directories.app = app
   Object.keys(config.citizen.directories).forEach( directory => {

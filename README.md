@@ -249,6 +249,9 @@ citizen begins with the following config, which `citizen.config.js` extends:
       controller       : '',
       view             : ''
     },
+    includes: {
+      maxDepth         : 10
+    },
     streaming: {
       enabled          : false,
       sse: {
@@ -362,6 +365,7 @@ Paths in `citizen.directories`, other than the bootstrap-owned `citizen.director
 | `citizen.sessions.lifespan` | Number | `20` | Session lifetime in minutes. |
 | `citizen.layout.controller` | String | `''` | Default layout controller. |
 | `citizen.layout.view` | String | `''` | Default layout view. |
+| `citizen.includes.maxDepth` | Number | `10` | Maximum number of include levels citizen resolves on one branch. Set a positive integer in `citizen.config.js`. |
 | `citizen.streaming.enabled` | Boolean | `false` | Enables managed streaming. |
 | `citizen.streaming.sse.heartbeat` | Number or false | `15000` | Idle SSE heartbeat interval in milliseconds; `false` disables heartbeats. |
 | `citizen.streaming.sse.retry` | Number or false | `false` | Initial SSE reconnect interval in milliseconds; `false` omits the directive. |
@@ -1706,7 +1710,7 @@ export const handler = async (params) => {
 }
 ```
 
-citizen include patterns have the same requirements as regular patterns, including a controller with a public action. The `include` directive above tells citizen to call the `_head` and `_header` controllers, pass them the same arguments that were passed to the `article` controller (params, request, response, context), render their respective views, and add the resulting views to the view context.
+citizen include patterns have the same requirements as regular patterns, including a controller with a public action. The `include` directive above tells citizen to call the `_head` and `_header` controllers with `(params, request, response, context)`, render their respective views, and add the resulting views to the article's view context.
 
 Here's what our head section controller might look like:
 
@@ -1794,7 +1798,7 @@ The rendered includes are stored in the `include` scope:
 </html>
 ```
 
-citizen includes are self-contained and delivered to the calling controller as a fully-rendered view. While they receive the same data (URL parameters, form inputs, request context, etc.) as the calling controller, data generated inside an include isn't passed back to the caller.
+Each include receives its own copy of the request parameters and the custom context properties returned by hooks and controllers. The caller's `local` and other built-in directives stay with the caller. Only controllers in the main chain can use directives such as `next`, `redirect`, `header`, and `cookie` to control the response.
 
 A pattern meant to be used as an include can be accessed via HTTP just like any other route controller. You could request the `_header` controller like so and receive a chunk of HTML or JSON as a response:
 
@@ -1810,6 +1814,53 @@ With the default template engine, direct top-level references such as
 ordinary strings. In other expressions, choose raw output explicitly, for
 example `${{local.showHeader ? include._header : ''}}`; an ordinary conditional
 interpolation would escape its final result.
+
+
+#### Nested includes
+
+An include can return its own `include` directive. As with [controller chaining](#controller-chaining), you can pass data to another controller by returning a custom property alongside `local`. For example, `_header` can pass navigation settings to `_nav`.
+
+```js
+// app/controllers/routes/_header.js
+export const handler = async () => {
+  return {
+    navigation: {
+      compact: true
+    },
+    include: {
+      _nav: '/_nav'
+    }
+  }
+}
+```
+
+```js
+// app/controllers/routes/_nav.js
+export const handler = async (params, request, response, context) => {
+  return {
+    local: {
+      maxLinks: context.navigation?.compact ? 4 : 10
+    }
+  }
+}
+```
+
+```html
+<!-- app/views/_header/_header.html -->
+<header>${include._nav}</header>
+```
+
+The article view still uses `${include._header}`. citizen runs sibling includes in parallel and waits for each include's children before rendering its view. JSON and JSONP preserve the same hierarchy, so the navigation controller's local data appears at `article.include._header.include._nav`.
+
+Custom properties flow down the branch. citizen merges plain objects as it does for `next`, so a child can override one setting and keep the others. Return changes to pass them to your own includes. Siblings, the caller, and the rest of the main chain keep their original context. In this example, only `maxLinks` appears in the menu's `local` data and JSON output.
+
+Use plain objects and arrays for custom context properties. citizen copies them between controllers, so class instances, Maps, and Buffers lose their methods and type. Functions, dates, regular expressions, and timers are passed by reference.
+
+Nested includes inherit their immediate parent's `params.url` and `params.query` values. Each target can override them independently. For example, if `/article/id/7` includes `/_header/page/2?lang=en` and the header includes `/_nav?lang=fr`, the menu receives `params.url.id === '7'`, `params.url.page === '2'`, and `params.query.lang === 'fr'`. The header keeps `params.query.lang === 'en'`.
+
+The first include counts as level 1. Set `citizen.includes.maxDepth` in `citizen.config.js` to change the default limit of 10. A cached include counts as one level. Its children don't count because citizen skips them on a cache hit. Set the limit high enough for the deepest branch with an empty cache, or a page that works now may fail when an entry expires.
+
+Repeating the same target path and query on one branch or exceeding the limit raises an application error with the include path. Separate branches can use the same target.
 
 
 #### Should I use a citizen include or a view partial?
@@ -1862,7 +1913,7 @@ export const handler = async (params) => {
 
 Each controller in the chain has access to the previous controller's context and views. The last controller in the chain provides the final rendered view. A layout controller with all your site's global elements is a common use for this.
 
-String `next` and include routes extend the original request's path and query scopes separately. A target's path parameters override inherited `params.url` values; its query parameters override inherited `params.query` values. For example, `/article/page/1?code=parent&page=original` including `/_head/page/2?page=child` supplies `params.url.page === '2'` and `params.query === { code: 'parent', page: 'child' }` to the include without changing the parent's maps. Each target selects its action and descriptor from its own path before inheritance. `/_head?action=meta` still selects `handler()`; use `/_head/action/meta` to select `meta()`. Inherited query data does not get appended to the target's URL.
+String `next` and first-level include routes extend the original request's path and query scopes separately. A target's path parameters override inherited `params.url` values; its query parameters override inherited `params.query` values. For example, `/article/page/1?code=parent&page=original` including `/_head/page/2?page=child` supplies `params.url.page === '2'` and `params.query === { code: 'parent', page: 'child' }` to the include without changing the parent's maps. Each target selects its action and descriptor from its own path before inheritance. `/_head?action=meta` still selects `handler()`; use `/_head/action/meta` to select `meta()`. Inherited query data does not get appended to the target's URL.
 
 Object `next` without `params.route` keeps the caller's route fields and inherited path/query data. Its action-cache key follows the selected target: `{ controller: 'article' }` uses `/article`, and `{ controller: 'article', action: 'edit' }` uses `/article/action/edit`. These entries are shared across parent requests. If the output depends on inherited values, put those values in a string `next` target's pathname or leave the target action uncached.
 
@@ -2175,6 +2226,10 @@ return {
 #### Cache Limitations and Warnings
 
 In most cases, you'll probably want to choose between caching an entire request (URL) or caching individual controller actions, but not both.
+
+Cached actions retain the rendered output and local data of all their nested includes. A cache hit skips those children entirely. Clearing or expiring a child entry leaves any cached parent unchanged, so leave the parent uncached if the child needs to refresh independently.
+
+Custom context properties don't vary cache keys. If the same include path can render different output based on `context`, put the distinguishing value in the target pathname or leave the action uncached.
 
 When caching an include controller action, its own route pathname forms the cache key. Parent path and query parameters reach the include as inherited data but do not vary that key; the target's query string is also ignored. If you use those values to render different views for the same target path, the first rendered view will be cached. Put values that distinguish output in the target pathname, or leave the include action uncached.
 
